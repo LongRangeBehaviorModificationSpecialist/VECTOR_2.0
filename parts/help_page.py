@@ -115,8 +115,8 @@ instead of deleting it, or the labels will no longer match.
 
     ("edit_note", "Notes", """
 - Anything worth writing down that is not an item or a person.
-- Your name and the time are added for you, and notes stay in the order
-  they were written.
+- Your name and the time are added for you as you press **Add Note**, and
+  notes stay in the order they were written.
 """),
 
     ("photo_camera", "Files and photos", """
@@ -182,7 +182,8 @@ not a hotel's or the venue's Wi-Fi.
     ("save", "Saving the case: export and import", """
 - **Export Case Data** (Home page) downloads the whole case to the device
   you are using: CSV opens in Excel, JSON is one file for other systems,
-  or both. Tick **Encrypt with password (AES-256)** and set a password.
+  or both. The audit trail in it is this case's only. Tick
+  **Encrypt with password (AES-256)** and set a password.
   A forgotten password cannot be recovered.
 - **Import Case Data** loads a file you exported. It replaces the case
   on this computer. If the file was exported with a password,
@@ -193,7 +194,7 @@ not a hotel's or the venue's Wi-Fi.
 
     ("lock", "Accounts and passwords", f"""
 - An administrator adds accounts in **Admin Panel** (account menu, top
-  right). A new password is shown once: write it down. The first time
+  right). A new password is shown once, until you press **Okay**: write it down. The first time
   the person signs in, VECTOR shows **Change Password** and nothing
   else until they choose a password of their own.
 - Forgotten password: an administrator presses **Reset** next to the

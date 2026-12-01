@@ -21,7 +21,9 @@ from models import (
     get_session,
     has_active_case,
     record_audit,
+    scrub_deleted_data,
     Agents,
+    AuditLog,
     Cases,
     Evidence,
     Rooms,
@@ -33,7 +35,7 @@ from pathlib import Path
 from program.inc.agent_role import AGENT_ROLE_LIST
 from program.inc.agency_list import AGENCY_LIST
 from program.inc.jurisdictions import JURISDICTIONS
-from sqlalchemy import exists, inspect
+from sqlalchemy import exists, func, inspect
 from typing import Callable, Optional
 
 
@@ -737,10 +739,15 @@ def delete_all_data() -> None:
     with get_session() as session:
         clear_case(session)
 
+    # The rows are gone either way; this is about what they leave in the
+    # file. A clean-up that cannot finish is logged and done at next start.
+    scrub_deleted_data()
 
-def clear_case(session) -> None:
+
+def clear_case(session) -> int:
     """Deletes every row of case data inside the caller's transaction,
-    and records the wipe there.
+    and records the wipe there. Returns the id of that audit entry: where
+    the case before it ends and the one after it begins.
 
     For anything that wipes the case and puts something in its place --
     the demo case -- so the two are committed together: a wipe committed
@@ -771,6 +778,8 @@ def clear_case(session) -> None:
         summary=f"{sum(counts.values())} rows deleted",
         before=counts,
     )
+    session.flush()
+    return session.query(func.max(AuditLog.id)).scalar()
 
 
 def set_network_access(allowed: bool, actor: str = "") -> None:

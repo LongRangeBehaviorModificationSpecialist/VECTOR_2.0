@@ -28,11 +28,13 @@ from auth import (
     lockout_seconds_remaining,
 )
 from models import (
+    CASE_BEGINS_AFTER,
     generate_one_time_password,
     get_session,
     get_users_session,
     record_account_event,
     record_audit,
+    scrub_deleted_data,
     Users,
 )
 import settings
@@ -47,6 +49,54 @@ from utils import (
     get_case_info,
     set_network_access,
 )
+
+
+# ----- A one-time password -----
+def show_one_time_password(
+        title: str,
+        username: str,
+        password: str,
+        note: str,
+        warn: bool = False,
+) -> None:
+    """Shows a one-time password until Okay is pressed.
+
+    It is shown once, so it stays: not a message that fades, and not a
+    window a stray tap outside it closes. A reset showed it in a message
+    that went after six seconds, and one missed meant resetting again.
+    """
+    with ui.dialog().props("persistent") as dialog, ui.card().classes(
+        "max-w-md p-6"
+    ):
+        ui.label(title).classes(
+            "mb-2 text-xl font-bold text-[var(--vsp-blue)]"
+        )
+        with ui.row().classes("w-full mb-2"):
+            ui.label("Username :").classes("text-base")
+            ui.label(username).classes(
+                "text-base font-semibold text-[#F5B027]"
+            )
+        with ui.row().classes("w-full mb-2"):
+            ui.label("One-time password :").classes("text-base")
+            ui.label(password).classes(
+                "text-base font-semibold font-mono text-[#F5B027]"
+            )
+        ui.label(
+            "This password is only shown once and cannot be recovered. "
+            "They will be asked to change it at first sign-in."
+        ).classes("mb-2 text-base text-[var(--vsp-gray)]")
+        if note:
+            ui.label(note).classes(
+                "mb-4 text-sm "
+                + ("text-[#F5B027]" if warn else "text-[var(--vsp-gray)]")
+            )
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button(
+                "Okay",
+                on_click=dialog.close,
+                color="var(--vsp-blue)",
+            ).props("push").classes("w-25 p-3 hover-border-white")
+    dialog.open()
 
 
 # ----- Add an account -----
@@ -118,40 +168,7 @@ def add_user_card(refresh_users: Callable[[], None]) -> None:
                 actor=get_current_user_name(),
             )
 
-            with ui.dialog() as confirm_user_dialog, ui.card(
-                ).classes("max-w-md p-6"
-            ):
-                ui.label("New User Created").classes(
-                    "mb-2 text-xl font-bold text-[var(--vsp-blue)]")
-
-                with ui.row().classes("w-full mb-2"):
-                    ui.label(
-                        "User created successfully :"
-                    ).classes("text-base")
-                    ui.label(f"{uname}").classes(
-                        "text-base font-semibold text-[#F5B027]")
-
-                with ui.row().classes("w-full mb-2"):
-                    ui.label(
-                        "New user's one-time password :"
-                    ).classes("text-base")
-                    ui.label(f"{one_time}").classes(
-                            "text-base font-semibold text-[#F5B027]"
-                        )
-
-                ui.label(
-                    "This password is only shown once and cannot be recovered. "
-                    "They will be asked to change it at first sign-in."
-                ).classes("mb-6 text-base text-[var(--vsp-gray)]")
-
-                with ui.row().classes("w-full justify-end gap-2"):
-                    ui.button(
-                        "Okay",
-                        on_click=confirm_user_dialog.close,
-                        color="var(--vsp-blue)",
-                    ).props("push").classes("w-25 p-3 hover-border-white")
-
-            confirm_user_dialog.open()
+            show_one_time_password("New User Created", uname, one_time, "")
 
             new_username.value = ""
             refresh_users()
@@ -181,6 +198,10 @@ def users_table() -> Callable[[], None]:
         with ui.row().classes("w-fill max-w-6xl items-center"):
 
             table_container = ui.column().classes("w-full max-w-4xl")
+
+            # The one-time password window lives here rather than in the
+            # table, which is cleared, window and all, as it is redrawn.
+            window_holder = ui.element()
 
             def refresh_users_table():
                 """Re-renders the users table from users.db."""
@@ -407,28 +428,20 @@ def users_table() -> Callable[[], None]:
                                         actor=get_current_user_name(),
                                     )
 
-                                    ui.notify(
-                                        f"Password for "
-                                        f"'{row['USERNAME']}' reset.\n\n"
-                                        f"One-time password:  "
-                                        f"{one_time}\n\n"
-                                        "Shown once, and cannot be recovered."
-                                        + (
+                                    reset_dialog.close()
+                                    with window_holder:
+                                        show_one_time_password(
+                                            "Password Reset",
+                                            row["USERNAME"],
+                                            one_time,
                                             "Any session they had open "
                                             "has been ended."
                                             if ended else
                                             "Their open sessions could "
                                             "NOT be ended; use Sign "
-                                            "Everyone Out below."
-                                        ),
-                                        multi_line=True,
-                                        type="warning",
-                                        timeout=WARN_TIMEOUT,
-                                        position="center",
-                                        close_button="OK",
-                                    )
-
-                                    reset_dialog.close()
+                                            "Everyone Out below.",
+                                            warn=not ended,
+                                        )
                                     refresh_users_table()
 
                                 ui.button(
@@ -759,7 +772,7 @@ def load_demo_case(actor: str = "") -> str:
     from tools import make_demo_case as demo
 
     with get_session() as session:
-        clear_case(session)
+        cleared = clear_case(session)
         demo.add_demo_case(session)
         session.flush()
         record_audit(
@@ -768,8 +781,12 @@ def load_demo_case(actor: str = "") -> str:
             table_name="(all case tables)",
             summary="fictional demo case loaded for training",
             actor=actor or None,
-            after={"case": demo.DEMO_CASE["CASENUMBER"]},
+            after={
+                "case": demo.DEMO_CASE["CASENUMBER"],
+                CASE_BEGINS_AFTER: cleared,
+            },
         )
+    scrub_deleted_data()
     return demo.DEMO_CASE["CASENUMBER"]
 
 

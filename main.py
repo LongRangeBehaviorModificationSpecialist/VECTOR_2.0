@@ -39,7 +39,12 @@ from auth import (
     require_login,
     signed_in_with_temporary_password,
 )
-from models import get_users_session, record_account_event
+from models import (
+    PASSWORD_TOO_LONG,
+    get_users_session,
+    password_too_long,
+    record_account_event,
+)
 from navbar import apply_theme
 import settings
 from program.config import (
@@ -485,6 +490,18 @@ def change_password_page():
                 if not new_pass.value or len(new_pass.value) < 8:
                     ui.notify(
                         "Password must be at least 8 characters.",
+                        type="warning",
+                        timeout=WARN_TIMEOUT,
+                        position="center",
+                        close_button="OK",
+                    )
+                    return
+
+                # More than bcrypt can take, which used to fail with
+                # nothing on screen.
+                if password_too_long(new_pass.value):
+                    ui.notify(
+                        PASSWORD_TOO_LONG,
                         type="warning",
                         timeout=WARN_TIMEOUT,
                         position="center",

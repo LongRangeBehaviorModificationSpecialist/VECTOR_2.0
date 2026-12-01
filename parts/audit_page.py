@@ -92,8 +92,8 @@ def show_chain_check() -> None:
             "The check finds an entry changed or removed after it was "
             "written. It cannot prove the trail is complete on its own, "
             "because anyone able to write to the database could "
-            "recompute the chain: keep exports, which carry the trail as "
-            "it stood when they were made."
+            "recompute the chain: keep exports, which carry their case's "
+            "part of the trail as it stood when they were made."
         ).classes("text-xs text-gray-400 mb-4")
 
         with ui.row().classes("w-full justify-end"):

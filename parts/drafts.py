@@ -21,6 +21,8 @@ half-typed item from the last search must not turn up in the next one's
 form, one click from being saved there.
 """
 
+from models import UNKNOWN_CASE
+
 DRAFTS = "drafts"
 
 
@@ -56,6 +58,10 @@ def save_draft(page: str, case: str, values: dict) -> None:
     This account's drafts from any other case are dropped at the same
     time: that case has gone from this computer.
     """
+    # A page opened while the database could not say which case it was
+    # belongs to no case, and must not clear out the drafts that do.
+    if case.startswith(UNKNOWN_CASE):
+        return
     try:
         account = _account()
         this_case = f"{account}{case}|"

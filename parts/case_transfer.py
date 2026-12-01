@@ -54,8 +54,8 @@ def open_export_dialog() -> None:
 
         ui.label(
             "Downloads the whole case -- every table, every "
-            "attachment, and the audit trail -- through your "
-            "browser, on whichever device you are using."
+            "attachment, and this case's part of the audit trail -- "
+            "through your browser, on whichever device you are using."
         ).classes("text-sm text-[var(--vsp-gray)]")
 
         ui.label("The file will be named :").classes(

@@ -8,7 +8,7 @@ Everything about installing, running and looking after VECTOR, in detail. Most p
 
 - The **Help** page inside VECTOR — using it at a scene.
 
-`Python 3.10+` · `NiceGUI 3.16` · `SQLite` · `Windows · macOS · Linux` · `722 tests`
+`Python 3.10+` · `NiceGUI 3.16` · `SQLite` · `Windows · macOS · Linux` · `761 tests`
 
 ---
 
@@ -92,7 +92,7 @@ Everything the first version did, plus:
 | **Maintainability**    | Six hand-written entity pages replaced by declarations and one table-driven builder; one route table with one guard                                                                                                                                                                                                                                                    |
 | **Touch screens**      | Raised buttons drawn cleanly on an iPad, with no hover border left behind by a tap; the print window's Print and Close buttons sized for a finger, in a bar that names the report and stays readable on a laptop in dark mode                                                                                                                                          |
 | **Install**            | A double-click launcher that sets itself up, pinned dependencies, step-by-step Windows and macOS instructions, and a start that works from any folder                                                                                                                                                                                                                  |
-| **Tests**              | 722 tests covering reports, export round trips, the audit trail, migrations, sign-in and encryption                                                                                                                                                                                                                                                                    |
+| **Tests**              | 761 tests covering reports, export round trips, the audit trail, migrations, sign-in and encryption                                                                                                                                                                                                                                                                    |
 
 It also carries the original project's most recent work — JSON export, the active-case badge and guard, the capitalised column names, the refreshed interface, (28-Sep-2026) the larger buttons with hover borders, the Files report, `Page X of Y` on printed reports, exports recorded in the audit trail and a hash for every table in the CSV manifest, and (13 and 14-Oct-2026) uploads typed by their content rather than their name, downloads recorded in the audit trail and sent with safety headers, a switch that hides agents' phone numbers and emails on the Agent List, a Room List that waits for both agents in every room, and a Cases page that shows the open case instead of a second form — with fixes made while bringing it across.
 
@@ -351,7 +351,7 @@ Work top to bottom; each step feeds the next.
 
 5. **People.** Suspects and others present. A phone number is typed any way, as for agents.
 
-6. **Notes.** Timestamped narrative entries.
+6. **Notes.** Narrative entries, each stamped with the time it was added and signed by whoever was signed in then.
 
 7. **Files.** Photographs and documents, stored in the case database. On a phone or tablet a **Take a photograph** button opens the camera straight into the case. VECTOR goes by what a file is, read from its contents, not by its name: images, videos, documents and archives are accepted, and a program renamed `photo.jpg` is refused. Every download of a file is recorded in the audit trail.
 
@@ -388,7 +388,7 @@ The **Help** page inside VECTOR (top bar) explains all of this in short topics, 
 | **CSV**  | A ZIP with one CSV per table, attachments as files, plus a SHA-256 manifest | Opening in Excel, or reading the case without VECTOR |
 | **JSON** | One self-contained file, attachments embedded as base64                     | Handing the case to another tool or system           |
 
-Both carry the audit trail, and both record the SHA-256 taken when each attachment was collected — so a file that has changed since is flagged on the way out, and again on the way back in. The CSV manifest also records a SHA-256 of each table's CSV, and every export is itself recorded in the audit trail; an export whose record cannot be written is not handed over.
+Both carry this case's part of the audit trail — every entry since the case was opened, imported or loaded, and none from a case before it — and both record the SHA-256 taken when each attachment was collected — so a file that has changed since is flagged on the way out, and again on the way back in. The CSV manifest also records a SHA-256 of each table's CSV, and every export is itself recorded in the audit trail; an export whose record cannot be written is not handed over.
 
 Digests are shown in capitals. One recorded in lower case, as every attachment was before 28-Sep-2026, is the same digest, and is compared as one.
 
@@ -408,7 +408,9 @@ Only the files an import reads are unpacked from an archive — the tables, the 
 
 **A one-time password opens one page.** Until it is replaced, it opens *Change Password* and nothing else: every other page, and every attachment download, sends it back there. It used to be a full sign-in once that page was skipped — Home, or any address typed in, carried on without the change. The one-time password typed again is refused, and choosing a new one ends every other session the account has open, so a second device signed in with the same one-time password cannot set a password over it. Change Password is for that and nothing else; a signed-in user is sent away from it.
 
-**Resetting one.** The reset button issues a fresh one-time password, ends every session that account has open, and clears any sign-in lock. A reset that left the old session working would not be a reset.
+**Resetting one.** The reset button issues a fresh one-time password, shown in a window that stays until **Okay** is pressed, ends every session that account has open, and clears any sign-in lock. A reset that left the old session working would not be a reset.
+
+**How long.** At least 8 characters, and at most 72 bytes, which is all bcrypt reads: 72 plain characters, fewer with accents or emoji. A longer one is refused in words. One set under an older bcrypt, which ignored the rest, still signs in.
 
 **Failed sign-ins.** After three failures VECTOR starts pausing before each attempt, and after ten it locks the account for fifteen minutes. Failures older than thirty minutes are forgotten, so attempts spread across a shift never accumulate into a lock, and a name that was never an account is dropped from the list once its failures have aged out. Every attempt — successful or not — is in the audit trail.
 
@@ -442,11 +444,11 @@ Four properties worth knowing:
 
 - **It is append-only.** Nothing in the application can edit or remove an entry, including an administrator.
 
-- **Each entry is fingerprinted.** An entry carries a SHA-256 of itself and of the entry before it, so the entries form a chain: change one in a database browser, or take one out, and every entry after it stops matching. **Check the trail** on the Audit Trail page walks the chain and says what it found. This is evidence of tampering rather than protection from it — anyone who can write to the database could recompute the whole chain — so keep exports, which carry the trail as it stood when they were made.
+- **Each entry is fingerprinted.** An entry carries a SHA-256 of itself and of the entry before it, so the entries form a chain: change one in a database browser, or take one out, and every entry after it stops matching. **Check the trail** on the Audit Trail page walks the chain and says what it found. This is evidence of tampering rather than protection from it — anyone who can write to the database could recompute the whole chain — so keep exports, which carry their case's part of the trail as it stood when they were made.
 
 - **It survives "Delete All Data".** A wipe is exactly the event the trail exists to record, so it is never cleared.
 
-- **It travels with the case.** Exports include `AUDIT.csv`. An import does *not* overwrite the local trail — it appends a record of the import instead, so the receiving machine's own history stays intact.
+- **It travels with the case, and only that case's part of it does.** The trail is never cleared, so it runs on from one case to the next; `AUDIT.csv`, and the JSON export's `AUDIT` table, hold the entries from where this case began. Sign-ins and account changes made during the case are among them. They are one unbroken run, and the manifest (`audit_trail`) gives the fingerprint the first was chained onto, so they can still be checked. An import or demo load recorded by a version before 30-Nov-2026 did not note where its case began; an export of such a case starts at that entry, leaving out some of its own rather than including another's. An import does *not* overwrite the local trail — it appends a record of the import instead, so the receiving machine's own history stays intact.
 
 The trail is captured at the database layer rather than in each page, so a new screen cannot accidentally skip it.
 
@@ -471,6 +473,8 @@ By default the case database is ordinary SQLite: no password, not obfuscated. A 
 **Either way:**
 
 - Always tick **Encrypt with password** when exporting. An export downloads to the browser's usual downloads folder — move it somewhere your unit controls.
+
+- **What deleting removes.** Deleted rows are overwritten in the database file, and Start New Case, Delete All Data, an import and the demo case also empty its write-ahead log; a database from an earlier version is cleaned once, at its first start. Until 30-Nov-2026 a removed case's photographs stayed readable in the file. Four things are not covered: the audit trail, which keeps the contents of deleted records on purpose; the `.bak` files below; a half-typed form kept for another account or browser, in the `.nicegui` folder; and the disk itself, where a solid-state drive may keep an old copy of a block — full-disk encryption is the answer to that. Clearing a case briefly needs about as much free disk space as its attachments take, and holds up every device while it runs (3.5 seconds for 500 MB on the laptop it was measured on).
 
 - Delete `db/*.bak-*` and `db/*-backup-*` files once a case is verified; they are copies of the case.
 
@@ -608,7 +612,7 @@ Every push and every pull request runs the same suite on GitHub Actions — Ubun
 
 That workflow also runs `ruff check`, configured in [`ruff.toml`](../ruff.toml) to look for errors rather than style: a name that does not exist, an import left behind by code that moved, a value assigned and never read. Style is left alone deliberately — this codebase has its own conventions and a linter arguing about them would be noise.
 
-722 tests, about twenty-five seconds. They run against a temporary database, which they remove when they finish, and never touch `db/`. The encryption tests skip themselves when the SQLCipher driver is not installed.
+761 tests, about twenty-five seconds. They run against a temporary database, which they remove when they finish, and never touch `db/`. The encryption tests skip themselves when the SQLCipher driver is not installed.
 
 The suite exists because of a specific failure: a variable rename reached the models and the CRUD pages but not the report or export code, and every report returned HTTP 500 for an unknown period with nothing to catch it. Coverage is aimed at that class of bug — each report is rendered and asserted to contain the case number, and the export is round-tripped and compared row for row and byte for byte.
 
@@ -622,6 +626,7 @@ The suite exists because of a specific failure: a variable rename reached the mo
 | `test_crypto.py` | 22 | Encryption is detected without a passphrase; awkward passphrases round-trip; case data is unreadable in the raw file |
 | `test_json_export.py` | 23 | JSON round trip, embedded attachments, attachments sharing a name, format detection, tampering detected, a lower-case collection hash not mistaken for tampering; older and upstream layouts import |
 | `test_case_integrity.py` | 61 | A page, dialog, upload or Print All left open never writes into the next case, and a confirmation window never acts on a case it did not warn about; an account changed while signing in is not signed in; the demo case and imports never leave less than they replace; every printed sheet names its case, and no report ends with a blank sheet; an import unpacks only what it reads, within limits; an empty attachment is exported like any other; the Audit Trail search takes % and _ literally |
+| `test_case_separation.py` | 39 | An export says nothing of an earlier case, imported and demo cases included, and its part of the trail can still be checked; a photograph cannot be read from the database file or its log after a wipe, an import or the demo case; a one-time password stays on screen; a note is timed and signed as it is added; a password too long for bcrypt is refused in words; a case that cannot be identified equals no other |
 | `test_scene_usability.py` | 63 | Print All, case search, the Home checklist, drafts, light mode, the QR code, the evidence form's kept fields, the demo case |
 | `test_auth.py` | 20 | One-time passwords are unique; throttling escalates and locks; session invalidation is per-account |
 | `test_accounts_and_sessions.py` | 44 | A one-time password opens Change Password and nothing else, and replacing it signs the account's other devices out; a page whose session was ended cannot save, delete, upload or export, notices within seconds, and the sign-in page says why; the sign-in never pauses VECTOR's shared loop; made-up names drop off the failure list; every account change reaches the audit trail |

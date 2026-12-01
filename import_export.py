@@ -25,14 +25,19 @@ from typing import Optional
 from failures import explain, log
 from program.config import Config
 from models import (
+    CASE_BEGINS_AFTER,
     LEGACY_COLUMN_NAMES,
     LEGACY_TABLE_NAMES,
+    AuditLog,
     Cases,
+    audit_fingerprint_before,
+    case_audit_entries,
     get_session,
     normalise_legacy_dates,
     record_audit,
+    scrub_deleted_data,
 )
-from utils import CONFIRM_TIMEOUT, WARN_TIMEOUT, ZERO_TIMEOUT
+from utils import CONFIRM_TIMEOUT, WARN_TIMEOUT, ZERO_TIMEOUT, clear_case
 
 
 @dataclass
@@ -63,9 +68,37 @@ def get_exportable_models() -> list:
         (Persons, "PERSONS"),
         (Notes, "NOTES"),
         # The audit trail travels with the case: an export that drops it
-        # cannot answer what changed after collection.
+        # cannot answer what changed after collection. This case's part of
+        # it only: see rows_to_export().
         (AuditLog, "AUDIT"),
     ]
+
+
+def rows_to_export(session, model_class) -> list:
+    """The rows of one table that belong in an export.
+
+    Every row, for the case's own tables. The audit trail is the one table
+    that is not emptied between cases, so of it only the open case's
+    entries: all of it used to go, earlier cases' included.
+    """
+    if model_class is AuditLog:
+        return case_audit_entries(session)
+    return session.query(model_class).all()
+
+
+def audit_note(session) -> dict:
+    """What an export says about the part of the trail it carries."""
+    entries = case_audit_entries(session)
+    return {
+        "scope": "entries from when this case was opened, imported or loaded",
+        "first_entry": entries[0].id if entries else None,
+        "last_entry": entries[-1].id if entries else None,
+        # What the first entry's own fingerprint was chained onto.
+        "previous_fingerprint": (
+            audit_fingerprint_before(session, entries[0].id)
+            if entries else None
+        ),
+    }
 
 
 def get_all_models() -> dict:
@@ -258,15 +291,17 @@ def _report_failure(message: str, err: BaseException) -> None:
     )
 
 
-def _clear_case_tables(session) -> None:
+def _clear_case_tables(session) -> int:
     """Empties every case table, inside the import's own transaction.
 
     An import replaces the whole case. Clearing only the tables an export
     happened to contain kept whatever it lacked -- the previous case's
     attachments, for one, when the archive had none.
+
+    The wipe is recorded like any other, which is what separates the old
+    case's audit entries from the imported one's. Returns its entry's id.
     """
-    for model_class in get_all_models().values():
-        session.query(model_class).delete()
+    return clear_case(session)
 
 
 # ----- Staging -----
@@ -499,7 +534,7 @@ def export_vector_to_csv(
 
         try:
             with get_session() as session:
-                records = session.query(model_class).all()
+                records = rows_to_export(session, model_class)
                 with open(csv_path, "w", newline="", encoding="utf-8") as f:
                     writer = csv.writer(f)
                     writer.writerow(columns)  # Write the header row
@@ -602,6 +637,9 @@ def export_vector_to_csv(
         return None
 
     # ----- Write a manifest file -----
+    with get_session() as session:
+        trail = audit_note(session)
+
     manifest = {
         "export_date": datetime.now().isoformat(),
         "case_file": zip_path.name,
@@ -614,6 +652,7 @@ def export_vector_to_csv(
             for table_name, count in exported_tables.items()
         ],
         "total_records": total_records,
+        "audit_trail": trail,
         "files": files_list,
         "total_files": num_files,
         "integrity_failures": integrity_failures,
@@ -1119,7 +1158,7 @@ def _import_csv_archive(
 
     try:
         with get_session() as session:
-            _clear_case_tables(session)
+            cleared = _clear_case_tables(session)
 
             for table_name, model_class, csv_path in found_tables:
                 stage = table_name
@@ -1205,6 +1244,7 @@ def _import_csv_archive(
                     "exported": manifest.get("export_date", "unknown"),
                     "hash_mismatches": hash_mismatches,
                     "files_not_in_manifest": unlisted_files,
+                    CASE_BEGINS_AFTER: cleared,
                 },
             )
 
@@ -1244,6 +1284,9 @@ def _import_csv_archive(
     # An archive from before the date format changed would otherwise be
     # scrambled the first time someone edits a case time or a birth date.
     normalise_legacy_dates()
+
+    # The case this replaced is gone from its tables; now from the log.
+    scrub_deleted_data(compact=False)
 
     table_lines = " | ".join(imported_tables)
 
@@ -1379,7 +1422,7 @@ def export_vector_to_json(
             with get_session() as session:
                 rows = [
                     _row_to_json(record, columns)
-                    for record in session.query(model_class).all()
+                    for record in rows_to_export(session, model_class)
                 ]
         except Exception as err:
             _report_failure(
@@ -1442,6 +1485,9 @@ def export_vector_to_json(
             err,
         )
         return None
+
+    with get_session() as session:
+        payload["export_metadata"]["audit_trail"] = audit_note(session)
 
     file_records = payload["files"]["records"]
     payload["files"]["record_count"] = len(file_records)
@@ -1682,7 +1728,7 @@ def _import_json_file(
     # exactly as it was.
     try:
         with get_session() as session:
-            _clear_case_tables(session)
+            cleared = _clear_case_tables(session)
 
             for raw_name, table_data in payload["tables"].items():
                 table_name = canonical_table_name(raw_name)
@@ -1753,6 +1799,7 @@ def _import_json_file(
                         "format_version",
                         "unknown",
                     ),
+                    CASE_BEGINS_AFTER: cleared,
                 },
             )
 
@@ -1765,6 +1812,9 @@ def _import_json_file(
         return
 
     normalise_legacy_dates()
+
+    # As in the CSV import.
+    scrub_deleted_data(compact=False)
 
     tables = " | ".join(imported)
 
