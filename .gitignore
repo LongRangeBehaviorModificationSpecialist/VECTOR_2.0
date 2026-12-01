@@ -23,6 +23,7 @@ env/
 /db/users.json
 /db/settings.json
 /parts/agents.json
+/parts/agents.json.*
 
 # ----- Scratch -----
 /logs/

@@ -30,6 +30,7 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.orm import declarative_base, deferred, sessionmaker
+from sqlalchemy.sql.elements import Null
 from marshmallow import Schema, fields
 
 import crypto
@@ -616,6 +617,8 @@ def _serialise(value):
         return f"<{len(bytes(value))} bytes>"
     if isinstance(value, datetime):
         return value.isoformat()
+    if isinstance(value, Null):
+        return None
     return value
 
 

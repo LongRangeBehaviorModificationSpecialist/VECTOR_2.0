@@ -183,6 +183,20 @@ def add_user_card(refresh_users: Callable[[], None]) -> None:
 
 
 # ----- The accounts -----
+def account_shown(session, row: dict):
+    """The account a row of the table showed, or None when it has gone.
+
+    By its number and its name: numbers are handed out again once the
+    newest account is deleted, so a table left open on another device
+    reset, or deleted, the account that had the number by then.
+    """
+    return (
+        session.query(Users)
+        .filter_by(Z_PK=row["Z_PK"], USERNAME=row["USERNAME"])
+        .first()
+    )
+
+
 def users_table() -> Callable[[], None]:
     """Draws the table of accounts, and returns the function that redraws it.
 
@@ -380,11 +394,7 @@ def users_table() -> Callable[[], None]:
                                         return
 
                                     with get_users_session() as session:
-                                        user = (
-                                            session.query(Users)
-                                            .filter_by(Z_PK=row["Z_PK"])
-                                            .first()
-                                        )
+                                        user = account_shown(session, row)
                                         one_time = None
                                         if user:
                                             one_time = (
@@ -502,11 +512,7 @@ def users_table() -> Callable[[], None]:
                                         return
 
                                     with get_users_session() as session:
-                                        user = (
-                                            session.query(Users)
-                                            .filter_by(Z_PK=row["Z_PK"])
-                                            .first()
-                                        )
+                                        user = account_shown(session, row)
 
                                         # Admin status comes from the
                                         # database, never from the row
@@ -527,6 +533,19 @@ def users_table() -> Callable[[], None]:
                                         if user:
                                             session.delete(user)
 
+                                    if not deleted:
+                                        ui.notify(
+                                            f"'{row['USERNAME']}' no longer "
+                                            "exists, so nothing was deleted.",
+                                            type="warning",
+                                            timeout=WARN_TIMEOUT,
+                                            position="center",
+                                            close_button="OK",
+                                        )
+                                        delete_dialog.close()
+                                        refresh_users_table()
+                                        return
+
                                     # Otherwise the deleted account
                                     # keeps working until its browser
                                     # is closed.
@@ -536,20 +555,19 @@ def users_table() -> Callable[[], None]:
 
                                     clear_login_failures(row["USERNAME"])
 
-                                    if deleted:
-                                        record_account_event(
-                                            action="USER_DELETED",
-                                            row_pk=row["Z_PK"],
-                                            summary=(
-                                                f"{row['USERNAME']}, "
-                                                "sessions "
-                                                + (
-                                                    "ended" if ended else
-                                                    "NOT ended"
-                                                )
-                                            ),
-                                            actor=get_current_user_name(),
-                                        )
+                                    record_account_event(
+                                        action="USER_DELETED",
+                                        row_pk=row["Z_PK"],
+                                        summary=(
+                                            f"{row['USERNAME']}, "
+                                            "sessions "
+                                            + (
+                                                "ended" if ended else
+                                                "NOT ended"
+                                            )
+                                        ),
+                                        actor=get_current_user_name(),
+                                    )
 
                                     ui.notify(
                                         f"User \"{row['USERNAME']}\" "
@@ -632,8 +650,9 @@ def session_controls() -> None:
                 )
                 ui.label(
                     "Every open session ends immediately, including "
-                    "yours. Unsaved form entries on other devices will "
-                    "be lost."
+                    "yours. What is being typed into an add form is kept "
+                    "and comes back when its account signs in again on the "
+                    "same browser; changes in an open edit window are lost."
                 ).classes("mb-4 text-[var(--vsp-gray)]")
 
                 with ui.row().classes("w-full justify-end gap-2"):

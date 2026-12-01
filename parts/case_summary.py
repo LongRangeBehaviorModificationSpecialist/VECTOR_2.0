@@ -32,6 +32,7 @@ from models import (
     Persons,
     Rooms,
     UploadedFiles,
+    case_audit_start,
     get_session,
 )
 from utils import evidence_number_key, room_label_key
@@ -127,14 +128,19 @@ def scene_checks() -> list[Check]:
             key=evidence_number_key,
         )
 
+        # This case's entries only: an earlier case's export made a new
+        # one that had never been exported say it had changed since.
+        start = case_audit_start(session)
         last_export = (
             session.query(func.max(AuditLog.id))
-            .filter(AuditLog.action == "EXPORT")
+            .filter(AuditLog.action == "EXPORT", AuditLog.id >= start)
             .scalar()
         )
         last_change = (
             session.query(func.max(AuditLog.id))
-            .filter(AuditLog.action.in_(CASE_CHANGES))
+            .filter(
+                AuditLog.action.in_(CASE_CHANGES), AuditLog.id >= start
+            )
             .scalar()
         )
 

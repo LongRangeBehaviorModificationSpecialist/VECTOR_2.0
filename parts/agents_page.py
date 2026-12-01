@@ -11,9 +11,9 @@ auto-populates at the next warrant rather than being retyped.
 
 from auth import get_current_user_name, get_is_admin
 from failures import log
-from models import Agents
+from models import Agents, Evidence, Rooms, get_session
 from navbar import build_navbar
-from parts.crud import CrudSpec, Field, build_crud_page
+from parts.crud import CrudSpec, Field, build_crud_page, options_including
 from utils import (
     format_phone,
     get_agent_dict,
@@ -49,7 +49,7 @@ def _remember_agent(values: dict) -> None:
     """
     try:
         _add_to_roster(values)
-    except OSError:
+    except Exception:
         log.warning("Could not add %s to the agent roster",
                     values.get("AGENTNAME", ""), exc_info=True)
 
@@ -86,8 +86,12 @@ def _autofill_from_roster(widgets: dict) -> None:
         details = known.get(selected)
 
         if details:
-            widgets["AGENTPARENTAGENCY"].value = (
-                details.get("AGENTPARENTAGENCY") or ""
+            # Their agency may have been typed in rather than picked, and
+            # a dropdown left blank a value that is not one of its options.
+            agency = details.get("AGENTPARENTAGENCY") or None
+            box = widgets["AGENTPARENTAGENCY"]
+            box.set_options(
+                options_including(box.options, agency), value=agency
             )
             widgets["AGENTPHONE"].value = details.get("AGENTPHONE") or ""
             widgets["AGENTEMAIL"].value = details.get("AGENTEMAIL") or ""
@@ -99,6 +103,55 @@ def _autofill_from_roster(widgets: dict) -> None:
             widgets["AGENTEMAIL"].value = ""
 
     widgets["AGENTNAME"].on_value_change(on_name_change)
+
+
+# Where an agent is named: rooms and evidence hold the name as text, not a
+# link to the agent.
+_NAMED_IN = [
+    (Rooms, ("ROOMFIRSTAGENT", "ROOMSECONDAGENT")),
+    (Evidence, ("EVIDFOUNDBY", "EVIDFOUNDBYWITNESS", "EVIDTRIAGEDBY")),
+]
+
+
+def _carry_rename(session, before: dict, after: dict) -> None:
+    """Keeps rooms and evidence naming an agent whose name is corrected.
+
+    They went on naming the old one, who was no longer on the Agent List.
+    As with a room's name, each change is an ordinary edit, in the audit
+    trail. Notes are signed with an account, not an agent, and are left.
+    """
+    old, new = before.get("AGENTNAME"), after.get("AGENTNAME")
+    if not old or not new or old == new:
+        return
+    for model, columns in _NAMED_IN:
+        for column in columns:
+            for record in session.query(model).filter_by(**{column: old}):
+                setattr(record, column, new)
+
+
+def _still_named(names: list) -> str:
+    """What deleting these agents leaves behind them."""
+    with get_session() as session:
+        counts = []
+        for model, columns in _NAMED_IN:
+            counts.append(sum(
+                1 for record in session.query(model)
+                if any(getattr(record, c) in names for c in columns)
+            ))
+    rooms, items = counts
+    if not rooms and not items:
+        return ""
+    return (
+        f"Named in {rooms} {'room' if rooms == 1 else 'rooms'} and "
+        f"{items} {'item' if items == 1 else 'items'}, which will go on "
+        "showing the name."
+    )
+
+
+def _all_still_named() -> str:
+    with get_session() as session:
+        names = [name for (name,) in session.query(Agents.AGENTNAME)]
+    return _still_named(names)
 
 
 SPEC = CrudSpec(
@@ -113,6 +166,9 @@ SPEC = CrudSpec(
     validate=_validate,
     on_created=_remember_agent,
     on_form_ready=_autofill_from_roster,
+    on_update=_carry_rename,
+    delete_note=lambda row: _still_named([row.get("AGENTNAME")]),
+    delete_all_note=_all_still_named,
     fields=[
         Field(
             "AGENTNAME",

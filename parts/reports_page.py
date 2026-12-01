@@ -36,6 +36,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from nicegui import app, run, ui
 import json
 import re
+from typing import Callable
 
 from sqlalchemy import func
 
@@ -67,6 +68,9 @@ from utils import (
     CONFIRM_TIMEOUT,
     WARN_TIMEOUT,
     ZERO_TIMEOUT,
+    case_changed_banner,
+    case_changed_since,
+    case_token,
     evidence_number_key,
     get_case_info,
     get_print_date_time,
@@ -553,6 +557,9 @@ def _remind_about_end_time() -> None:
         number = case.CASENUMBER
         begin = case.CASEDATETIMEBEGIN or "at a time not recorded"
 
+    # The case this window asks about; see utils.case_token().
+    opened_on = case_token()
+
     with ui.dialog() as reminder, ui.card().classes("max-w-md p-6"):
         ui.label("This case has no end date/time yet").classes(
             "text-lg font-bold text-[var(--vsp-blue)]"
@@ -569,7 +576,11 @@ def _remind_about_end_time() -> None:
                 color="transparent",
             ).props("flat").classes("p-3 hover-border-blue")
 
+            @require_session
             def fill_in_now() -> None:
+                if case_changed_since(opened_on, "nothing was filled in"):
+                    reminder.close()
+                    return
                 try:
                     saved, message = fill_case_end_time()
                 except Exception as err:
@@ -604,8 +615,17 @@ def _remind_about_end_time() -> None:
     reminder.open()
 
 
-def render_report_page(html_content: str, report_name: str = "") -> None:
+def render_report_page(
+        html_content: str,
+        report_name: str = "",
+        rebuild: Callable[[], str] | None = None,
+) -> None:
     """Wraps report HTML with navigation and print button.
+
+    rebuild makes the report again. The page was drawn once, so a report
+    left open printed without items added since -- or, after Start New
+    Case, printed the case before under a top bar naming the new one. It
+    now follows what is saved, and stops printing once its case has gone.
 
     The button sits outside the report: the print window copies
     everything inside #report-container, and with the button in there it
@@ -617,7 +637,12 @@ def render_report_page(html_content: str, report_name: str = "") -> None:
         username=get_current_user_name(),
     )
 
+    page_case = case_generation()
+
     with ui.column().classes("w-full items-center"):
+
+        with ui.element().classes("w-full no-print"):
+            settle_case_banner = case_changed_banner(page_case)
 
         with ui.row().classes(
             "w-full no-print items-center justify-center py-3"):
@@ -646,7 +671,16 @@ def render_report_page(html_content: str, report_name: str = "") -> None:
         # and the styles are added to the page, pointed at its sheet.
         ui.add_css(SCREEN_REPORT_STYLES)
         with ui.element().props("id='report-container'").classes("w-full max-w-2xl my-12"):
-            ui.html(_report_body(html_content)).classes("report-sheet")
+            sheet = ui.html(_report_body(html_content)).classes("report-sheet")
+
+        def follow() -> None:
+            settle_case_banner()
+            same = case_generation() == page_case
+            print_button.set_enabled(same)
+            if same and rebuild is not None:
+                sheet.set_content(_report_body(rebuild()))
+
+        refresh_on_change(follow)
 
 
 def validate_case_for_report() -> tuple[bool, list[str]]:
@@ -1732,7 +1766,7 @@ def agents_report_html() -> str:
                 "AGENTEMAIL": a.AGENTEMAIL,
                 "AGENTNOTE": a.AGENTNOTE or "",
             }
-            for a in session.query(Agents).all()
+            for a in session.query(Agents).order_by(Agents.AGENTNAME)
         ]
     return build_agents_report_html(
         active_case=active_case,
@@ -1849,7 +1883,8 @@ def print_agents_report():
         return
 
     render_report_page(
-        html_content=agents_report_html(), report_name="Agent List"
+        html_content=agents_report_html(), report_name="Agent List",
+        rebuild=agents_report_html,
     )
 
 
@@ -1863,6 +1898,7 @@ def print_evidence_report():
     render_report_page(
         html_content=evidence_report_html(),
         report_name="Evidence List (Full)",
+        rebuild=evidence_report_html,
     )
 
 
@@ -1876,6 +1912,7 @@ def print_evidence_by_room_report():
     render_report_page(
         html_content=evidence_by_room_report_html(),
         report_name="Evidence List (By Room)",
+        rebuild=evidence_by_room_report_html,
     )
 
 
@@ -1889,6 +1926,7 @@ def print_basic_evidence_report():
     render_report_page(
         html_content=basic_evidence_report_html(),
         report_name="Evidence List (Basic)",
+        rebuild=basic_evidence_report_html,
     )
 
 
@@ -1941,7 +1979,8 @@ def print_rooms_report():
     )
 
     render_report_page(
-        html_content=rooms_report_html(), report_name="Room List"
+        html_content=rooms_report_html(), report_name="Room List",
+        rebuild=rooms_report_html,
     )
 
 
@@ -1953,7 +1992,8 @@ def print_persons_report():
         return
 
     render_report_page(
-        html_content=persons_report_html(), report_name="Persons List"
+        html_content=persons_report_html(), report_name="Persons List",
+        rebuild=persons_report_html,
     )
 
 
@@ -1965,7 +2005,8 @@ def print_notes_report():
         return
 
     render_report_page(
-        html_content=notes_report_html(), report_name="Notes List"
+        html_content=notes_report_html(), report_name="Notes List",
+        rebuild=notes_report_html,
     )
 
 
@@ -1977,7 +2018,8 @@ def print_files_report():
         return
 
     render_report_page(
-        html_content=files_report_html(), report_name="File List"
+        html_content=files_report_html(), report_name="File List",
+        rebuild=files_report_html,
     )
 
 

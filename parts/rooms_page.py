@@ -8,7 +8,7 @@ to search each one.
 """
 
 from auth import get_current_user_name, get_is_admin
-from models import Evidence, Rooms
+from models import Evidence, Rooms, get_session
 from navbar import build_navbar
 from parts.crud import CrudSpec, Field, build_crud_page
 from utils import (
@@ -52,6 +52,31 @@ def _carry_rename_to_evidence(session, before: dict, after: dict) -> None:
         item.EVIDLOCROOM = new
 
 
+def _items_in(displays: list) -> str:
+    """What deleting these rooms leaves behind them."""
+    with get_session() as session:
+        items = (
+            session.query(Evidence)
+            .filter(Evidence.EVIDLOCROOM.in_(displays))
+            .count()
+        )
+    if not items:
+        return ""
+    return (
+        f"{items} {'item was' if items == 1 else 'items were'} recorded "
+        "there, and will go on showing it."
+    )
+
+
+def _items_in_all() -> str:
+    with get_session() as session:
+        displays = [
+            room_display(label, desc) for label, desc
+            in session.query(Rooms.ROOMLABEL, Rooms.ROOMDESC)
+        ]
+    return _items_in(displays)
+
+
 SPEC = CrudSpec(
     model=Rooms,
     title="Rooms",
@@ -63,6 +88,10 @@ SPEC = CrudSpec(
     # As text, room AA would be listed between A and B.
     sort_key=lambda row: room_label_key(row["ROOMLABEL"]),
     on_update=_carry_rename_to_evidence,
+    delete_note=lambda row: _items_in(
+        [room_display(row.get("ROOMLABEL"), row.get("ROOMDESC"))]
+    ),
+    delete_all_note=_items_in_all,
     live_defaults=("ROOMLABEL",),
     validate=_validate,
     fields=[

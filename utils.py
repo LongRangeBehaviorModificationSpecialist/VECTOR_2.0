@@ -229,25 +229,54 @@ def load_jurisdiction_options() -> list[str]:
     return list(JURISDICTIONS)
 
 
-def load_agents_from_json() -> list[dict]:
-    """Loads the agents list from agents.json."""
-    if not AGENTS_JSON_PATH.exists():
-        return []
+def _read_roster() -> list[dict] | None:
+    """The agents in agents.json, or None when it cannot be read as a
+    list of them: damaged, or not a roster at all."""
     try:
         with open(AGENTS_JSON_PATH, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (json.JSONDecodeError, FileNotFoundError):
+            stored = json.load(f)
+    except FileNotFoundError:
         return []
+    except (OSError, ValueError):
+        # ValueError covers both text that is not JSON and bytes that are
+        # not text; the second stopped the Agents page opening.
+        return None
+    if isinstance(stored, dict) and stored:
+        stored = [stored]
+    if not isinstance(stored, list) or not all(
+        isinstance(agent, dict) for agent in stored
+    ):
+        return None
+    return stored
+
+
+def load_agents_from_json() -> list[dict]:
+    """Loads the agents list from agents.json; [] when it cannot be read."""
+    return _read_roster() or []
 
 
 def save_agent_to_json(agents: list) -> None:
-    """Saves the agents list to agents.json with proper formatting."""
-    with open(AGENTS_JSON_PATH, "w", encoding="utf-8") as file:
+    """Saves the agents list to agents.json with proper formatting.
+
+    Written beside it and then put in its place, so a power cut leaves the
+    old roster rather than half of the new one. One that cannot be read is
+    set aside first, not written over.
+    """
+    if AGENTS_JSON_PATH.exists() and _read_roster() is None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        AGENTS_JSON_PATH.replace(
+            AGENTS_JSON_PATH.with_name(
+                f"{AGENTS_JSON_PATH.name}.damaged-{stamp}"
+            )
+        )
+    nearly = AGENTS_JSON_PATH.with_name(f"{AGENTS_JSON_PATH.name}.writing")
+    with open(nearly, "w", encoding="utf-8") as file:
         json.dump(
             agents,
             file,
             indent=4,
             ensure_ascii=False)
+    nearly.replace(AGENTS_JSON_PATH)
 
 
 def get_agent_dict() -> list[dict]:
@@ -256,21 +285,14 @@ def get_agent_dict() -> list[dict]:
     Returns:
         rows as dicts for auto-population.
     """
-    data = load_agents_from_json()
-
-    # If the JSON file is a dict instead of a list, wrap it in a list
-    if isinstance(data, dict):
-        data = [data]
-
     return [
         {
-            "AGENTNAME": a.get("AGENTNAME", ""),
+            "AGENTNAME": str(a.get("AGENTNAME") or ""),
             "AGENTPARENTAGENCY": a.get("AGENTPARENTAGENCY", "") or "",
             "AGENTPHONE": a.get("AGENTPHONE", "") or "",
             "AGENTEMAIL": a.get("AGENTEMAIL", "") or "",
         }
-        for a in data
-        if isinstance(a, dict)
+        for a in load_agents_from_json()
     ]
 
 
@@ -280,7 +302,7 @@ def load_agent_names_for_page() -> list[str]:
     seen = set()
     unique_names = []
     for a in all_agents:
-        if a["AGENTNAME"] not in seen:
+        if a["AGENTNAME"] and a["AGENTNAME"] not in seen:
             seen.add(a["AGENTNAME"])
             unique_names.append(a["AGENTNAME"])
     return sorted(unique_names)

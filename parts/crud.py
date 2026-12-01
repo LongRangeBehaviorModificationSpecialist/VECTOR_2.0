@@ -73,6 +73,7 @@ class CrudSpec:
     on_form_ready:  hook run once the add-form widgets exist, given the
                     {name: widget} dict -- for behaviour that spans
                     fields, such as one field auto-filling others
+    on_edit_ready:  the same, for the edit dialog's widgets
     form_columns:   1 for a single column, 2 for a side-by-side grid
     card_width:     Tailwind max-width class for the form card
     show_delete_all: whether to offer the delete-all button
@@ -98,6 +99,7 @@ class CrudSpec:
                     has gone, given the session and the removed record's
                     values; may return a sentence to add to the message
     delete_note:    gives a sentence for the delete dialog, given the row
+    delete_all_note: gives one for the delete-all dialog
     live_defaults:  add-form fields whose default is worked out again when
                     another device changes the case, such as the next item
                     number
@@ -121,6 +123,7 @@ class CrudSpec:
     on_created: Optional[Callable[[dict], None]] = None
     on_before_update: Optional[Callable[[dict], None]] = None
     on_form_ready: Optional[Callable[[dict], None]] = None
+    on_edit_ready: Optional[Callable[[dict], None]] = None
     form_columns: int = 1
     card_width: str = "max-w-lg"
     show_delete_all: bool = True
@@ -135,6 +138,7 @@ class CrudSpec:
     on_before_create: Optional[Callable[[dict], None]] = None
     on_delete: Optional[Callable] = None
     delete_note: Optional[Callable[[dict], str]] = None
+    delete_all_note: Optional[Callable[[], str]] = None
     live_defaults: tuple = ()
     searchable: bool = True
     form_hint: str = ""
@@ -551,6 +555,16 @@ def build_crud_page(spec: CrudSpec) -> None:
             for name in spec.live_defaults:
                 spec_field = next(f for f in form_fields if f.name == name)
                 form_widgets[name].set_value(spec_field.default())
+            # And an agent or room added there can be picked here. Only
+            # where the list differs, so a dropdown being typed into is
+            # not redrawn under the person typing.
+            for spec_field in form_fields:
+                if spec_field.kind != "select" or not spec_field.options:
+                    continue
+                widget = form_widgets[spec_field.name]
+                options = options_including(spec_field.options(), widget.value)
+                if options != widget.options:
+                    widget.set_options(options, value=widget.value)
             settle_delete_all()
 
         refresh_on_change(_live_refresh)
