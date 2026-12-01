@@ -17,8 +17,9 @@ counts as one device: a tablet with the evidence list in front and a
 report behind it is not signed out because nobody touched the report.
 
 A sign-out changes no case data: every record already saved stays as it
-is. What it costs is a form filled in and not yet saved, which goes with
-the page -- so the warning says so rather than claiming nothing is lost.
+is, and what was typed into an add form is kept (parts/drafts.py). What it
+costs is an edit window's unsaved changes -- so the warning says so rather
+than claiming nothing is lost.
 The sign-out is recorded in the audit trail, because a device left alone
 at a scene is worth knowing about.
 
@@ -164,9 +165,10 @@ def sign_out_when_idle(username: str = "") -> ui.timer | None:
             ).classes("text-sm mb-2")
 
             ui.label(
-                "Records already saved are kept. Anything typed into a "
-                "form and not yet saved will be lost -- stay signed in "
-                "and save it first."
+                "Records already saved are kept, and what is typed into "
+                "an add form comes back when you sign in again on this "
+                "browser. Changes in an open edit window are lost -- stay "
+                "signed in and save them first."
             ).classes("text-sm text-[#F5B027] mb-4")
 
             with ui.row().classes("w-full justify-end gap-2"):

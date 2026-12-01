@@ -82,6 +82,7 @@ Export it first: see *Saving the case*.
   other countries are kept as typed.
 - Everyone you add is remembered. At the next search their name is in
   the list: pick it instead of typing it again.
+- Correcting a name changes it in the rooms and items that name them.
 """),
 
     ("meeting_room", "Rooms", """
@@ -89,7 +90,8 @@ Export it first: see *Saving the case*.
   The next letter is filled in for you.
 - Describe it (`Kitchen`, `Detached garage`) and pick the two agents who
   searched it. You can add the agents later.
-- Renaming a room moves its evidence with it.
+- Renaming a room moves its evidence with it. Deleting one does not: its
+  items go on showing it, and the window says how many.
 """),
 
     ("inventory_2", "Evidence", """
@@ -205,8 +207,8 @@ not a hotel's or the venue's Wi-Fi.
   {LOCKOUT_MINUTES} minutes. An administrator can clear the lock sooner.
 - A device nobody touches for {Config.SESSION_IDLE_MINUTES} minutes signs
   itself out. A warning comes first, with **Stay signed in** on it.
-  Anything already saved is kept; a form you were still filling in is
-  lost, so save before you walk away.
+  Anything already saved is kept, and an add form you were filling in
+  comes back; changes in an open edit window are lost, so save those.
 - A device has gone missing? **Sign Everyone Out** in the Admin Panel
   ends every session at once. A page left open on any device goes back
   to the sign-in page within seconds, and saves nothing more.

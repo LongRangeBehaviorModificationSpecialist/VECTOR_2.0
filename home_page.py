@@ -103,6 +103,10 @@ home_page_buttons = {
 }
 
 
+# What the trail says of a failed sign-in under no account's name.
+NOT_AN_ACCOUNT = "a name that is not an account"
+
+
 # ----- Home Page Registration -----
 @ui.page("/")
 @ui.page("/home")
@@ -366,6 +370,13 @@ def build_login_home():
                     )
                     .first()
                 )
+                # A name that is nobody's account may be a password typed
+                # into the wrong box, so it is not written down below.
+                known = user is not None or (
+                    session.query(Users)
+                    .filter_by(USERNAME=entered_user)
+                    .first()
+                ) is not None
                 account = None if user is None else {
                     "Z_PK": user.Z_PK,
                     "USERNAME": user.USERNAME,
@@ -373,6 +384,13 @@ def build_login_home():
                     "MUSTCHANGEPASSWORD": bool(user.MUSTCHANGEPASSWORD),
                     "PASSWORDHASH": user.PASSWORDHASH,
                 }
+
+            # Counted as a failure before it is checked, and forgotten if
+            # it is right. Counted afterwards, any number of tries sent at
+            # once all passed the lock above before one of them had been
+            # counted. The pause is for the failures before this one.
+            delay = failure_delay_seconds(entered_user)
+            failures = record_login_failure(entered_user)
 
             # The sign-out counters as the check starts: an administrator
             # who deletes the account, resets its password or signs
@@ -394,6 +412,8 @@ def build_login_home():
             if correct:
                 current = account_as_checked(account, generations)
                 if current is None:
+                    # The password was right; this was not a failure.
+                    clear_login_failures(entered_user)
                     password_input.value = ""
                     ui.notify(
                         "This account was changed by an administrator while "
@@ -441,11 +461,9 @@ def build_login_home():
             # make scripted guessing impractical, short enough not to
             # punish a mistype -- and awaited, so it pauses this sign-in
             # and not every device at the scene.
-            delay = failure_delay_seconds(entered_user)
             if delay:
                 await asyncio.sleep(delay)
 
-            failures = record_login_failure(entered_user)
             remaining = LOCK_AFTER_FAILURES - failures
 
             with get_session() as audit_session:
@@ -454,10 +472,10 @@ def build_login_home():
                     action="LOGIN_FAILED",
                     table_name="users",
                     summary=(
-                        f"{entered_user} "
+                        f"{entered_user if known else NOT_AN_ACCOUNT} "
                         f"(failure {failures})"
                     ),
-                    actor=entered_user or "unknown",
+                    actor=entered_user if known else "unknown",
                 )
 
             if failures >= LOCK_AFTER_FAILURES:
@@ -651,19 +669,49 @@ def shutdown_page():
         ui.navigate.to("/")
         return
 
-    record_account_event(
-        action="SHUTDOWN",
-        table_name="(application)",
-        summary="VECTOR was shut down from the account menu",
-        actor=get_current_user_name(),
-    )
-    sign_out()
-
-    ui.notify(
-        "Shutting down...",
-        type="positive",
-        timeout=CONFIRM_TIMEOUT,
-        position="center",
+    build_navbar(
+        is_admin=get_is_admin(),
+        username=get_current_user_name(),
     )
 
-    app.shutdown()
+    # Asked first: it is next to Logout in the menu, and opening the
+    # address was all it took to stop VECTOR for every device.
+    def shut_down() -> None:
+        if not get_is_admin():
+            ui.navigate.to("/")
+            return
+        record_account_event(
+            action="SHUTDOWN",
+            table_name="(application)",
+            summary="VECTOR was shut down from the account menu",
+            actor=get_current_user_name(),
+        )
+        sign_out()
+        ui.notify(
+            "Shutting down...",
+            type="positive",
+            timeout=CONFIRM_TIMEOUT,
+            position="center",
+        )
+        app.shutdown()
+
+    with ui.column().classes("items-center w-full mt-12"):
+        with ui.card().classes("max-w-md p-6"):
+            ui.label("Shut down VECTOR?").classes(
+                "text-lg font-bold mb-2 text-[var(--vsp-blue)]"
+            )
+            ui.label(
+                "It stops for every device. It is started again on the "
+                "computer it runs on. Everything saved is kept."
+            ).classes("text-sm mb-4 text-[var(--vsp-gray)]")
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button(
+                    "Cancel",
+                    on_click=lambda: ui.navigate.to("/"),
+                    color="transparent",
+                ).props("flat").classes("p-3 hover-border-blue")
+                ui.button(
+                    "Shut down",
+                    on_click=shut_down,
+                    color="#EF4444",
+                ).props("push").classes("p-3 hover-border-white")

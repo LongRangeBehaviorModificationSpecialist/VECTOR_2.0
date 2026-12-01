@@ -201,6 +201,9 @@ def open_import_dialog() -> None:
         )
 
         picked = {"path": None, "folder": None, "locked": False}
+        # Clicked outside, or Escape, as well as Cancel: the upload is a
+        # whole case, and stayed in the temp folder until the next start.
+        closed = {"yes": False}
 
         def discard_picked() -> None:
             if picked["folder"] is not None:
@@ -216,6 +219,9 @@ def open_import_dialog() -> None:
             name = Path(e.file.name).name or "import.zip"
             target = folder / name
             await e.file.save(target)
+            if closed["yes"]:
+                shutil.rmtree(folder, ignore_errors=True)
+                return
             picked["path"], picked["folder"] = target, folder
             picked_label.set_text(f"Chosen: {name}")
             # Whether it needs a password is read from the file
@@ -318,6 +324,13 @@ def open_import_dialog() -> None:
         def cancel_import() -> None:
             discard_picked()
             dialog.close()
+
+        def on_hidden(_event=None) -> None:
+            # After an import this finds nothing left to remove.
+            closed["yes"] = True
+            discard_picked()
+
+        dialog.on("hide", on_hidden)
 
         with ui.row().classes("w-full justify-end gap-2 mt-4"):
 

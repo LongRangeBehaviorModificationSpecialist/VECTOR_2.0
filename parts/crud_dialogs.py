@@ -107,6 +107,9 @@ def open_edit_dialog(
                 spec_field, row.get(spec_field.name, "")
             )
 
+        if spec.on_edit_ready:
+            spec.on_edit_ready(edit_widgets)
+
         with ui.row().classes("w-full justify-end gap-2 mt-4"):
             ui.button(
                 "Cancel",
@@ -306,6 +309,12 @@ def delete_all_section(
                         f"this case. The deletions are kept in the audit "
                         f"trail, but the records are gone."
                     ).classes("mb-4 text-[var(--vsp-gray)]")
+
+                    note = spec.delete_all_note() if spec.delete_all_note else ""
+                    if note:
+                        ui.label(note).classes(
+                            "mb-4 text-base text-[#F5B027]"
+                        )
 
                     with ui.row().classes("w-full justify-end gap-2"):
                         ui.button(

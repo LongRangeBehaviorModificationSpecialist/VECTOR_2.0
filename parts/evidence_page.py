@@ -51,7 +51,8 @@ def _wire_triage_toggle(widgets: dict) -> None:
     if triaged is None or triaged_by is None:
         return
 
-    triaged_by.disable()
+    # On the edit dialog the item may be marked triaged already.
+    triaged_by.set_enabled(triaged.value == "Yes")
 
     def on_triage_change(event) -> None:
         if event.value == "Yes":
@@ -136,6 +137,14 @@ def _take_next_number(values: dict) -> None:
     """Settles the item number when the item is saved, not when the form
     opened: another device may have added or removed an item meanwhile."""
     values["EVIDNUM"] = get_next_evid_num()
+    _not_triaged_by_anyone(values)
+
+
+def _not_triaged_by_anyone(values: dict) -> None:
+    """An item marked as not triaged names nobody who triaged it. The
+    edit dialog kept the name, and the report printed both."""
+    if values.get("EVIDTRIAGED") == "No":
+        values["EVIDTRIAGEDBY"] = ""
 
 
 SPEC = CrudSpec(
@@ -155,6 +164,8 @@ SPEC = CrudSpec(
     live_defaults=("EVIDNUM",),
     validate=_validate,
     on_form_ready=_wire_triage_toggle,
+    on_edit_ready=_wire_triage_toggle,
+    on_before_update=_not_triaged_by_anyone,
     form_columns=2,
     card_width="max-w-6xl",
     # A room is searched by the same two agents, item after item, and

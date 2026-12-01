@@ -147,7 +147,108 @@ _FILE_ENTRY_ALIASES = {
     "file_hash": "FILEHASH",
     "matches_ingest_hash": "FILEHASHMATCHES",
     "data_base64": "FILEDATA_b64",
+    "upload_date": "FILEUPLOADDATE",
+    "file_note": "FILENOTE",
 }
+
+
+def upload_moment(details: dict):
+    """When an attachment was added, as its export recorded it.
+
+    Exports did not record it, so an import stamped every attachment with
+    the time of the import, and the Files report printed that as its
+    upload time. One from before this is read from the time its
+    fingerprint was taken, which is when it arrived; with neither, it is
+    left blank rather than given a time that is not its own.
+    """
+    from datetime import timezone
+    from sqlalchemy import null
+
+    for key in ("FILEUPLOADDATE", "FILEHASHEDDATETIME"):
+        text = str(details.get(key) or "").strip()
+        if not text:
+            continue
+        try:
+            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            try:
+                moment = datetime.strptime(text, "%m-%d-%Y %H:%M:%S %z")
+            except ValueError:
+                continue
+        if moment.tzinfo is not None:
+            # Stored in UTC, without saying so.
+            moment = moment.astimezone(timezone.utc).replace(tzinfo=None)
+        return moment
+    # None would be given the column's default, which is now.
+    return null()
+
+
+# ----- Text a spreadsheet would run -----
+# Excel reads a cell that begins with = + - or @ as a formula, and the CSV
+# export is there to be opened in Excel: a description typed as
+# =HYPERLINK(...) became a live one. An apostrophe in front makes it text.
+# The manifest says it was added, and the import takes it off again.
+_FORMULA = re.compile(r"^'*[=+\-@\t\r]")
+_ESCAPED = re.compile(r"^'+[=+\-@\t\r]")
+CSV_TEXT_ESCAPED = "csv_text_escaped"
+
+
+def csv_cell(value) -> str:
+    """One value as the CSV export writes it."""
+    text = serialize_value(value)
+    if isinstance(value, str) and _FORMULA.match(text):
+        return "'" + text
+    return text
+
+
+def csv_text(text: str, escaped: bool) -> str:
+    """One cell as it was before csv_cell(), for a file that says it was
+    escaped. A file that does not say so is read as it is."""
+    return text[1:] if escaped and _ESCAPED.match(text or "") else text
+
+
+# ----- An export too large to come back -----
+
+def too_big_to_import(
+        size: int, unpacked: int = 0, entries: int = 0) -> str:
+    """Why an export this large could not be imported again, or ""."""
+    def mb(count: int) -> str:
+        return f"{count // (1024 * 1024):,} MB"
+
+    if size > Config.MAX_IMPORT_BYTES:
+        return (
+            f"It is {mb(size)}, and an import may be at most "
+            f"{mb(Config.MAX_IMPORT_BYTES)} (VECTOR_MAX_IMPORT_MB)."
+        )
+    if unpacked > Config.MAX_IMPORT_EXPANDED_BYTES:
+        return (
+            f"It unpacks to {mb(unpacked)}, and an import may unpack to at "
+            f"most {mb(Config.MAX_IMPORT_EXPANDED_BYTES)} "
+            "(VECTOR_MAX_IMPORT_EXPANDED_MB)."
+        )
+    if entries > Config.MAX_IMPORT_ENTRIES:
+        return (
+            f"It holds {entries:,} files, and an import may hold at most "
+            f"{Config.MAX_IMPORT_ENTRIES:,} (VECTOR_MAX_IMPORT_ENTRIES)."
+        )
+    return ""
+
+
+def _warn_if_too_big(size: int, unpacked: int = 0, entries: int = 0) -> None:
+    why = too_big_to_import(size, unpacked, entries)
+    if why:
+        ui.notify(
+            "The export is complete, but VECTOR could not import it again "
+            f"with its limits as they are.\n\n{why}\n\nKeep the case on "
+            "this computer, or raise the limit before importing it.",
+            multi_line=True,
+            classes="multi-line-notification",
+            type="warning",
+            timeout=ZERO_TIMEOUT,
+            position="center",
+            close_button="OK",
+        )
+
 
 def same_hash(first, second) -> bool:
     """Whether two SHA-256 digests are the same digest.
@@ -541,7 +642,7 @@ def export_vector_to_csv(
                     for record in records:
                         row = (
                             [
-                                serialize_value(getattr(record, col))
+                                csv_cell(getattr(record, col))
                                 for col in columns
                             ]
                         )
@@ -613,6 +714,10 @@ def export_vector_to_csv(
                             "FILEHASHEDDATETIME": uf.FILEHASHEDDATETIME or None,
                             "FILEMIMETYPE": uf.FILEMIMETYPE or "",
                             "FILEUPLOADEDBY": uf.FILEUPLOADEDBY or "",
+                            "FILEUPLOADDATE": (
+                                serialize_value(uf.FILEUPLOADDATE) or None
+                            ),
+                            "FILENOTE": uf.FILENOTE,
                             "FILEHASHMATCHES": verified,
                         }
                     )
@@ -653,6 +758,7 @@ def export_vector_to_csv(
         ],
         "total_records": total_records,
         "audit_trail": trail,
+        CSV_TEXT_ESCAPED: True,
         "files": files_list,
         "total_files": num_files,
         "integrity_failures": integrity_failures,
@@ -678,6 +784,8 @@ def export_vector_to_csv(
 
     with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=4)
+
+    sizes = [p.stat().st_size for p in export_dir.rglob("*") if p.is_file()]
 
     # ----- Create the ZIP file -----
     try:
@@ -754,6 +862,8 @@ def export_vector_to_csv(
 
     def entry_word(count: int) -> str:
         return "entry" if count == 1 else "entries"
+
+    _warn_if_too_big(zip_path.stat().st_size, sum(sizes), len(sizes))
 
     enc_text = " (AES-256 encrypted)" if password else ""
 
@@ -1154,6 +1264,7 @@ def _import_csv_archive(
 
     hash_mismatches = []
     unlisted_files = []
+    escaped = manifest.get(CSV_TEXT_ESCAPED) is True
     stage = "the case"
 
     try:
@@ -1180,7 +1291,7 @@ def _import_csv_archive(
                                 if raw_value == "[BINARY_DATA]":
                                     continue
                                 record_data[col_name] = deserialize_value(
-                                    raw_value,
+                                    csv_text(raw_value, escaped),
                                     column_objects[col_name],
                                 )
                         # Preserve original IDs for relational integrity
@@ -1228,6 +1339,8 @@ def _import_csv_archive(
                         ),
                         FILESHA256=details.get("FILESHA256") or actual_hash,
                         FILEHASHEDDATETIME=details.get("FILEHASHEDDATETIME"),
+                        FILEUPLOADDATE=upload_moment(details),
+                        FILENOTE=details.get("FILENOTE"),
                     )
                     session.add(new_file)
                     files_imported += 1
@@ -1467,6 +1580,10 @@ def export_vector_to_json(
                         "FILESIZE": uploaded.FILESIZE,
                         "FILEMIMETYPE": uploaded.FILEMIMETYPE,
                         "FILEUPLOADEDBY": uploaded.FILEUPLOADEDBY,
+                        "FILEUPLOADDATE": (
+                            serialize_value(uploaded.FILEUPLOADDATE) or None
+                        ),
+                        "FILENOTE": uploaded.FILENOTE,
                         "FILESHA256": recorded or None,
                         "FILEHASHEDDATETIME": uploaded.FILEHASHEDDATETIME,
                         "FILEHASH": current_hash,
@@ -1528,6 +1645,7 @@ def export_vector_to_json(
                 default=str,
             )
 
+        unpacked = staged_json.stat().st_size
         if password:
             final_path = destination / f"{folder_name}.json.zip"
             with pyzipper.AESZipFile(
@@ -1587,6 +1705,10 @@ def export_vector_to_json(
             err,
         )
         return None
+
+    _warn_if_too_big(
+        final_path.stat().st_size, unpacked if password else 0
+    )
 
     encrypted_note = " (AES-256 encrypted)" if password else ""
 
@@ -1778,6 +1900,8 @@ def _import_json_file(
                         ),
                         FILESHA256=entry.get("FILESHA256") or actual_hash,
                         FILEHASHEDDATETIME=entry.get("FILEHASHEDDATETIME"),
+                        FILEUPLOADDATE=upload_moment(entry),
+                        FILENOTE=entry.get("FILENOTE"),
                     )
                 )
                 files_imported += 1
