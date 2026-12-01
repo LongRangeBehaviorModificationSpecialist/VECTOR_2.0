@@ -302,6 +302,8 @@ def test_a_database_from_before_is_cleaned_once(tmp_path):
     """Deleted without secure_delete, as every version until now did."""
     path = tmp_path / "old.db"
     old = sqlite3.connect(path)
+    # Some systems' SQLite, Ubuntu's among them, has it on from the start.
+    old.execute("PRAGMA secure_delete=OFF")
     old.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, data BLOB)")
     old.execute("INSERT INTO t (data) VALUES (?)", (PHOTO,))
     old.commit()
