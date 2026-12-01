@@ -529,8 +529,8 @@ Before every push:
 
 ## Where each fix is
 
-On branch `fix/after-pr3-merge` of
-[Hitman90210/VECTOR_2.0](https://github.com/Hitman90210/VECTOR_2.0):
+Merged in pull request
+[#4](https://github.com/LongRangeBehaviorModificationSpecialist/VECTOR_2.0/pull/4):
 
 | Commit | What it does | Files |
 |--------|--------------|-------|

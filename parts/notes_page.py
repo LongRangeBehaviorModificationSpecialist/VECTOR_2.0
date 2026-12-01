@@ -23,6 +23,16 @@ def _stamp_edit(values: dict) -> None:
     values["NOTEDATETIMEUPDATED"] = get_current_timestamp()
 
 
+def _sign_new(values: dict) -> None:
+    """Signs a new note with whoever is signed in as it is added.
+
+    Read off the form, which is filled in when the page opens, a note added
+    after someone else signed in on the same browser carried the first
+    person's name.
+    """
+    values["NOTEAUTHOR"] = get_current_user_name() or "unknown"
+
+
 def _validate(stage: str, values: dict, row: dict | None) -> bool:
     return validate_note_data(
         NOTEAUTHOR=values.get("NOTEAUTHOR", ""),
@@ -43,13 +53,19 @@ SPEC = CrudSpec(
     # note above the older ones.
     order_by="Z_PK",
     validate=_validate,
+    on_before_create=_sign_new,
     on_before_update=_stamp_edit,
+    form_hint="The time is added when you press Add Note.",
     fields=[
         Field(
             "NOTEDATETIME",
             "Date/Time Added",
             table_label="Added",
             readonly=True,
+            # Not on the form, so it is stamped as the note is saved. On
+            # the form it was stamped when the page opened or was cleared,
+            # and a note typed into a page left open was timed early.
+            in_form=False,
             in_edit=False,
             default=get_current_timestamp,
         ),

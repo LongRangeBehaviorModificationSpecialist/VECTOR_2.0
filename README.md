@@ -12,7 +12,7 @@ It runs on your own laptop. Nothing is sent anywhere.
 
 > **About.** VECTOR was created by SSA M. Sponheimer of the Virginia State Police [NOVA/DC ICAC](https://novadcicac.vsp.virginia.gov/) \[[original repository](https://github.com/LongRangeBehaviorModificationSpecialist/VECTOR_2.0)\].
 >
-> Security hardening, an audit trail, optional database encryption, a test suite and a cross-platform install were contributed from [Hitman90210's fork](https://github.com/Hitman90210/VECTOR_2.0) and merged in pull requests [#2](https://github.com/LongRangeBehaviorModificationSpecialist/VECTOR_2.0/pull/2), [#3](https://github.com/LongRangeBehaviorModificationSpecialist/VECTOR_2.0/pull/3), and [#4](https://github.com/LongRangeBehaviorModificationSpecialist/VECTOR_2.0/pull/4).
+> Security hardening, an audit trail, optional database encryption, a test suite and a cross-platform install were contributed from [Hitman90210's fork](https://github.com/Hitman90210/VECTOR-fork) and merged in pull requests [#2](https://github.com/LongRangeBehaviorModificationSpecialist/VECTOR_2.0/pull/2), [#3](https://github.com/LongRangeBehaviorModificationSpecialist/VECTOR_2.0/pull/3), and [#4](https://github.com/LongRangeBehaviorModificationSpecialist/VECTOR_2.0/pull/4).
 
 ---
 
@@ -36,7 +36,7 @@ It runs on your own laptop. Nothing is sent anywhere.
 
 **At the end**
 
-- **Eight printable reports**, including the inventory left at the premises.
+- **Eight printable reports**, including the inventory left at the premises, and **Print All** for the ones you print at every search, in one go.
 
 - **Export** the whole case to a file, protected with a password if you choose.
 
@@ -44,7 +44,9 @@ It runs on your own laptop. Nothing is sent anywhere.
 
 - An **audit trail** of every change, sign-in and download, and every account an administrator adds, resets or removes.
 
-- **Accounts** for each agent, and tablets on the same Wi-Fi if you allow it.
+- **Accounts** for each agent, and tablets on the same Wi-Fi if you allow it, connected by scanning a QR code.
+
+- **A search over the whole case**, a checklist before you leave the scene, and a light page for working in daylight.
 
 ---
 

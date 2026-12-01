@@ -19,6 +19,7 @@ import clock
 from live import refresh_on_change
 from models import audit_version, get_session, verify_audit_chain, AuditLog
 from navbar import build_navbar
+from utils import like_pattern
 
 
 ACTION_CHOICES = [
@@ -26,6 +27,7 @@ ACTION_CHOICES = [
     "CREATE",
     "DELETE",
     "DELETE_ALL",
+    "DEMO_SEED",
     "DOWNLOAD",
     "EXPORT",
     "IMPORT",
@@ -90,8 +92,8 @@ def show_chain_check() -> None:
             "The check finds an entry changed or removed after it was "
             "written. It cannot prove the trail is complete on its own, "
             "because anyone able to write to the database could "
-            "recompute the chain: keep exports, which carry the trail as "
-            "it stood when they were made."
+            "recompute the chain: keep exports, which carry their case's "
+            "part of the trail as it stood when they were made."
         ).classes("text-xs text-gray-400 mb-4")
 
         with ui.row().classes("w-full justify-end"):
@@ -178,11 +180,13 @@ def build_audit_page() -> None:
 
                 term = (search_input.value or "").strip()
                 if term:
-                    like = f"%{term}%"
+                    # % and _ taken literally, as the case search takes
+                    # them: "100%" used to match every entry.
+                    like = like_pattern(term)
                     query = query.filter(
-                        AuditLog.actor.ilike(like)
-                        | AuditLog.table_name.ilike(like)
-                        | AuditLog.summary.ilike(like)
+                        AuditLog.actor.ilike(like, escape="\\")
+                        | AuditLog.table_name.ilike(like, escape="\\")
+                        | AuditLog.summary.ilike(like, escape="\\")
                     )
 
                 matching = query.count()

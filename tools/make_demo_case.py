@@ -27,13 +27,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from models import (  # noqa: E402
+    CASE_BEGINS_AFTER,
     Agents,
     Cases,
     Evidence,
     Notes,
     Persons,
     Rooms,
-    UploadedFiles,
     Users,
     audit_timestamp,
     generate_one_time_password,
@@ -41,7 +41,9 @@ from models import (  # noqa: E402
     get_users_session,
     init_db,
     record_audit,
+    scrub_deleted_data,
 )
+from utils import clear_case  # noqa: E402
 
 def _scene_time(text: str) -> str:
     """A demo time as VECTOR stamps it: local, with the offset from UTC."""
@@ -374,104 +376,114 @@ DEMO_NOTES = [
 
 
 def rebuild_case() -> None:
-    """Clears the case tables and writes the demo case."""
+    """Clears the case and writes the demo one, in one transaction, with
+    the wipe and the loading both in the audit trail -- as the Admin
+    Panel's Load the demo case does."""
     with get_session() as session:
-        for model in (
-            Cases,
-            Agents,
-            Rooms,
-            Evidence,
-            Persons,
-            Notes,
-            UploadedFiles,
-        ):
-            session.query(model).delete()
+        cleared = clear_case(session)
+        add_demo_case(session)
+        session.flush()
+        record_audit(
+            session,
+            action="DEMO_SEED",
+            table_name="(all case tables)",
+            summary="fictional demo case loaded",
+            actor="setup",
+            after={
+                "case": DEMO_CASE["CASENUMBER"],
+                "at": audit_timestamp(),
+                CASE_BEGINS_AFTER: cleared,
+            },
+        )
+    scrub_deleted_data()
 
-    with get_session() as session:
-        session.add(Cases(**DEMO_CASE))
 
-        for name, agency, role, second, phone, email in DEMO_AGENTS:
-            session.add(
-                Agents(
-                    AGENTNAME=name,
-                    AGENTPARENTAGENCY=agency,
-                    AGENTPRIMARYROLE=role,
-                    AGENTROLESECONDARY=second,
-                    AGENTPHONE=phone,
-                    AGENTEMAIL=email,
-                    ENTEREDDATETIME=_scene_time("09-01-2026 07:35:00"),
-                )
+def add_demo_case(session) -> None:
+    """Adds the demo case's records in the caller's transaction."""
+    session.add(Cases(**DEMO_CASE))
+
+    for name, agency, role, second, phone, email in DEMO_AGENTS:
+        session.add(
+            Agents(
+                AGENTNAME=name,
+                AGENTPARENTAGENCY=agency,
+                AGENTPRIMARYROLE=role,
+                AGENTROLESECONDARY=second,
+                AGENTPHONE=phone,
+                AGENTEMAIL=email,
+                ENTEREDDATETIME=_scene_time("09-01-2026 07:35:00"),
             )
+        )
 
-        for label, desc, first, second in DEMO_ROOMS:
-            session.add(
-                Rooms(
-                    ROOMLABEL=label,
-                    ROOMDESC=desc,
-                    ROOMFIRSTAGENT=first,
-                    ROOMSECONDAGENT=second,
-                    ENTEREDDATETIME=_scene_time("09-01-2026 07:50:00"),
-                )
+    for label, desc, first, second in DEMO_ROOMS:
+        session.add(
+            Rooms(
+                ROOMLABEL=label,
+                ROOMDESC=desc,
+                ROOMFIRSTAGENT=first,
+                ROOMSECONDAGENT=second,
+                ENTEREDDATETIME=_scene_time("09-01-2026 07:50:00"),
             )
+        )
 
-        for item in DEMO_EVIDENCE:
-            (
-                num,
-                qty,
-                desc,
-                model_no,
-                serial,
-                room,
-                where,
-                found_by,
-                witness,
-                photographed,
-                triaged,
-                triaged_by,
-                contraband,
-                note
-            ) = item
-            session.add(
-                Evidence(
-                    EVIDNUM=num,
-                    EVIDQTY=qty,
-                    EVIDDESC=desc,
-                    EVIDMODELNUMBER=model_no,
-                    EVIDSERIALNUMBER=serial,
-                    EVIDLOCROOM=room,
-                    EVIDLOCROOMDETAIL=where,
-                    EVIDFOUNDBY=found_by,
-                    EVIDFOUNDBYWITNESS=witness,
-                    EVIDPICTAKEN=photographed,
-                    EVIDTRIAGED=triaged,
-                    EVIDTRIAGEDBY=triaged_by,
-                    EVIDISCONTRABAND=contraband,
-                    EVIDNOTE=note,
-                    ENTEREDDATETIME=_scene_time("09-01-2026 09:00:00"),
-                )
+    for item in DEMO_EVIDENCE:
+        (
+            num,
+            qty,
+            desc,
+            model_no,
+            serial,
+            room,
+            where,
+            found_by,
+            witness,
+            photographed,
+            triaged,
+            triaged_by,
+            contraband,
+            note
+        ) = item
+        session.add(
+            Evidence(
+                EVIDNUM=num,
+                EVIDQTY=qty,
+                EVIDDESC=desc,
+                EVIDMODELNUMBER=model_no,
+                EVIDSERIALNUMBER=serial,
+                EVIDLOCROOM=room,
+                EVIDLOCROOMDETAIL=where,
+                EVIDFOUNDBY=found_by,
+                EVIDFOUNDBYWITNESS=witness,
+                EVIDPICTAKEN=photographed,
+                EVIDTRIAGED=triaged,
+                EVIDTRIAGEDBY=triaged_by,
+                EVIDISCONTRABAND=contraband,
+                EVIDNOTE=note,
+                ENTEREDDATETIME=_scene_time("09-01-2026 09:00:00"),
             )
+        )
 
-        for name, dob, address, phone, note in DEMO_PERSONS:
-            session.add(
-                Persons(
-                    PERSONNAME=name,
-                    PERSONDOB=dob,
-                    PERSONADDRESS=address,
-                    PERSONPHONE=phone,
-                    PERSONNOTE=note,
-                    ENTEREDDATETIME=_scene_time("09-01-2026 08:05:00"),
-                )
+    for name, dob, address, phone, note in DEMO_PERSONS:
+        session.add(
+            Persons(
+                PERSONNAME=name,
+                PERSONDOB=dob,
+                PERSONADDRESS=address,
+                PERSONPHONE=phone,
+                PERSONNOTE=note,
+                ENTEREDDATETIME=_scene_time("09-01-2026 08:05:00"),
             )
+        )
 
-        for when, author, text in DEMO_NOTES:
-            session.add(
-                Notes(
-                    NOTEDATETIME=_scene_time(when),
-                    NOTEDATETIMEUPDATED="",
-                    NOTEAUTHOR=author,
-                    NOTETEXT=text,
-                )
+    for when, author, text in DEMO_NOTES:
+        session.add(
+            Notes(
+                NOTEDATETIME=_scene_time(when),
+                NOTEDATETIMEUPDATED="",
+                NOTEAUTHOR=author,
+                NOTETEXT=text,
             )
+        )
 
 
 def reset_users() -> list:
@@ -499,16 +511,6 @@ def reset_users() -> list:
 def main() -> None:
     init_db()
     rebuild_case()
-
-    with get_session() as session:
-        record_audit(
-            session,
-            action="DEMO_SEED",
-            table_name="(all case tables)",
-            summary="fictional demo case loaded",
-            actor="setup",
-            after={"case": DEMO_CASE["CASENUMBER"], "at": audit_timestamp()},
-        )
 
     print("Demo case loaded.")
     print(f"  Case      : {DEMO_CASE['CASENUMBER']}")

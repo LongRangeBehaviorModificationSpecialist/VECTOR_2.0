@@ -27,6 +27,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     LargeBinary,
+    func,
 )
 from sqlalchemy.orm import declarative_base, deferred, sessionmaker
 from marshmallow import Schema, fields
@@ -63,6 +64,10 @@ def _enable_wal(dbapi_connection, _connection_record) -> None:
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA synchronous=NORMAL")
     cursor.execute("PRAGMA busy_timeout=5000")
+    # Deleted rows are overwritten with zeros rather than left readable in
+    # the file until something happens to reuse the space. See
+    # scrub_deleted_data().
+    cursor.execute("PRAGMA secure_delete=ON")
     cursor.close()
 
 
@@ -438,8 +443,14 @@ class Users(UsersBase):
         return f"User {self.Z_PK}: {self.USERNAME}"
 
     def set_password(self, password: str):
-        """Hashes a plaintext password and stores the hash."""
+        """Hashes a plaintext password and stores the hash.
+
+        Raises ValueError for one that password_too_long() refuses; a page
+        taking a password from a person asks that first, and says so.
+        """
         password_bytes = password.encode("utf-8")
+        if len(password_bytes) > MAX_PASSWORD_BYTES:
+            raise ValueError(PASSWORD_TOO_LONG)
         salt = bcrypt.gensalt()
         self.PASSWORDHASH = bcrypt.hashpw(
             password_bytes, salt
@@ -450,8 +461,28 @@ class Users(UsersBase):
         return password_matches(attempted_password, self.PASSWORDHASH)
 
 
+# bcrypt reads at most 72 bytes of a password. Older releases ignored the
+# rest without saying so; release 5 raises instead, and that was not caught
+# anywhere, so Change Password did nothing and said nothing.
+MAX_PASSWORD_BYTES = 72
+PASSWORD_TOO_LONG = (
+    f"Password is too long: at most {MAX_PASSWORD_BYTES} characters, and "
+    "fewer if it has accents or symbols such as emoji."
+)
+
+
+def password_too_long(password: str) -> bool:
+    """Whether a password is longer than bcrypt can take."""
+    return len((password or "").encode("utf-8")) > MAX_PASSWORD_BYTES
+
+
 def password_matches(attempted_password: str, stored_hash: str) -> bool:
     """Checks a plaintext password against a stored bcrypt hash.
+
+    Only the first 72 bytes are compared, as bcrypt has always done. A
+    longer password set while an older bcrypt was installed was stored
+    that way, and release 5 would refuse to check it at all, locking its
+    owner out. A new one that long cannot be set.
 
     Apart from the account itself so the sign-in page can run it in a
     thread: bcrypt takes a quarter of a second by design, and on
@@ -460,7 +491,7 @@ def password_matches(attempted_password: str, stored_hash: str) -> bool:
     """
     try:
         return bcrypt.checkpw(
-            attempted_password.encode("utf-8"),
+            attempted_password.encode("utf-8")[:MAX_PASSWORD_BYTES],
             stored_hash.encode("utf-8"),
         )
     except (AttributeError, ValueError, TypeError):
@@ -898,6 +929,109 @@ def data_version() -> int:
 def audit_version() -> int:
     """Goes up by one each time audit entries are committed."""
     return _audit_version
+
+
+# ----- Which case this is -----
+# A page, a form or a print window belongs to the case that was open when
+# it was drawn. Start New Case, an import or the demo case put another
+# case on this computer, and anything still showing the old one must not
+# write into it: a note typed for one search would be saved in the next,
+# and an edit dialog would find the next case's record under the same
+# row number, since row numbers start again once a table is emptied.
+CASE_REPLACED = ("DELETE_ALL", "IMPORT", "DEMO_SEED")
+
+# What case_generation() starts with when it cannot tell which case it is.
+UNKNOWN_CASE = "unknown-"
+
+
+def case_generation() -> str:
+    """Which case is on this computer: the newest audit entry that cleared
+    or replaced the case, so it changes whenever the case does.
+
+    When the database cannot be asked, the answer is a fresh one every
+    time, equal to nothing else -- itself included. It was one fixed word,
+    and two unanswered questions compared as the same case.
+    """
+    try:
+        with get_session() as session:
+            newest = (
+                session.query(func.max(AuditLog.id))
+                .filter(AuditLog.action.in_(CASE_REPLACED))
+                .scalar()
+            )
+    except Exception:
+        # No database to ask: nothing compares equal to this.
+        return UNKNOWN_CASE + secrets.token_hex(8)
+    return str(newest or 0)
+
+
+# The trail is never cleared, so it runs on from one case to the next, and
+# an export that carried all of it handed over every earlier case's entries
+# -- names, addresses and the full contents of deleted records -- with
+# whichever case was being exported.
+#
+# An import and the demo case clear the old case and write the new one in
+# one transaction: DELETE_ALL, then a CREATE for each record, then the
+# IMPORT or DEMO_SEED entry. That last entry carries the id of the
+# DELETE_ALL it belongs with, under this name, so the new case's own CREATE
+# entries are known to be its own.
+CASE_BEGINS_AFTER = "case_begins_after_entry"
+
+
+def case_audit_start(session) -> int:
+    """The id of the first audit entry that belongs to the open case.
+
+    Everything from there on is the case's: a wipe ends the case before
+    it, so the entry after it is the first of the next one.
+
+    An IMPORT or DEMO_SEED entry written before CASE_BEGINS_AFTER was
+    recorded does not say where its case began. Its own entry is the first
+    that is certainly the new case's, so that is where it starts: leaving
+    out some of this case's entries, never including another's.
+    """
+    newest = (
+        session.query(AuditLog)
+        .filter(AuditLog.action.in_(CASE_REPLACED))
+        .order_by(AuditLog.id.desc())
+        .first()
+    )
+    if newest is None:
+        return 0
+    if newest.action == "DELETE_ALL":
+        return newest.id + 1
+    try:
+        cleared = json.loads(newest.after or "{}").get(CASE_BEGINS_AFTER)
+    except (ValueError, AttributeError):
+        cleared = None
+    if isinstance(cleared, int) and not isinstance(cleared, bool) and (
+        0 < cleared < newest.id
+    ):
+        return cleared + 1
+    return newest.id
+
+
+def case_audit_entries(session) -> list:
+    """The open case's own entries in the audit trail, in order: an
+    unbroken run, so its fingerprints can still be checked."""
+    return (
+        session.query(AuditLog)
+        .filter(AuditLog.id >= case_audit_start(session))
+        .order_by(AuditLog.id)
+        .all()
+    )
+
+
+def audit_fingerprint_before(session, entry_id: int) -> str:
+    """The fingerprint of the entry before this one, which its own was
+    chained onto: what a reader of an export needs to check the first
+    entry in it. A fingerprint gives nothing of the entry away."""
+    return (
+        session.query(AuditLog.chain)
+        .filter(AuditLog.id < entry_id)
+        .order_by(AuditLog.id.desc())
+        .limit(1)
+        .scalar()
+    ) or AUDIT_CHAIN_START
 
 
 @event.listens_for(Session, "before_flush")
@@ -1375,6 +1509,82 @@ def upgrade_database() -> None:
     normalise_legacy_dates()
 
 
+# ----- Deleted data -----
+# SQLite marks a deleted row's space as free and leaves its bytes where
+# they were, so the last case's photographs and names could be read out of
+# app_data.db, or its write-ahead log, after Start New Case had removed
+# them. secure_delete (see _enable_wal) zeroes the space as each row goes;
+# what is left is the write-ahead log, which still holds earlier copies of
+# the pages until it is emptied, and whatever was deleted before
+# secure_delete was turned on, which only rewriting the file removes.
+#
+# What this does not reach: the audit trail, which keeps the contents of
+# deleted records on purpose; a .bak made before an upgrade; and the disk
+# itself, where a solid-state drive may keep an old copy of a block that
+# has been overwritten. Full-disk encryption is the answer to that one.
+
+# PRAGMA user_version of a database whose free space has been cleaned.
+SCRUBBED_VERSION = 1
+
+
+def scrub_deleted_data(compact: bool = True, target_engine=None) -> bool:
+    """Removes what deleted rows left behind. Returns False, having logged
+    why, when it could not be finished; the next start tries again.
+
+    compact also rewrites the file without its free space. Left off after
+    an import, where the rows are already zeroed and the file holds the
+    new case's attachments, which would all be copied for nothing.
+    """
+    from sqlalchemy import text
+
+    target_engine = target_engine or engine
+    try:
+        with target_engine.connect().execution_options(
+            isolation_level="AUTOCOMMIT"
+        ) as connection:
+            try:
+                if compact:
+                    # The zeros written over deleted rows reach the file
+                    # before it is cut short, not just the log.
+                    connection.execute(
+                        text("PRAGMA wal_checkpoint(TRUNCATE)")
+                    ).first()
+                    connection.execute(text("VACUUM"))
+                    connection.execute(
+                        text(f"PRAGMA user_version={SCRUBBED_VERSION}")
+                    )
+                # Copies the log into the file, and cuts the log to nothing.
+                busy = connection.execute(
+                    text("PRAGMA wal_checkpoint(TRUNCATE)")
+                ).first()[0]
+                if busy:
+                    raise RuntimeError("the database was in use")
+            except Exception:
+                # Not finished: have the next start do it.
+                connection.execute(text("PRAGMA user_version=0"))
+                raise
+    except Exception:
+        logging.getLogger("vector").warning(
+            "Deleted data could not be fully cleared from the database "
+            "file; VECTOR will try again when it next starts.",
+            exc_info=True,
+        )
+        return False
+    return True
+
+
+def scrub_if_needed() -> None:
+    """Cleans a database once: one from before secure_delete, or one whose
+    last clean-up could not be finished."""
+    from sqlalchemy import text
+
+    for target_engine in (engine, users_engine):
+        with target_engine.connect() as connection:
+            version = connection.execute(text("PRAGMA user_version")).scalar()
+        if version != SCRUBBED_VERSION:
+            scrub_deleted_data(target_engine=target_engine)
+
+
 # ----- Table Creation -----
 def init_db():
     """Initialize both databases."""
@@ -1385,6 +1595,9 @@ def init_db():
 
     # Bring existing databases up to the current schema.
     upgrade_database()
+
+    # And clear what deleted records left in the files.
+    scrub_if_needed()
 
 
 # ----- Convenience Context Manager -----
